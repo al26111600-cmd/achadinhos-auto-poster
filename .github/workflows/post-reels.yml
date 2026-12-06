@@ -1,0 +1,79 @@
+name: Achadinhos — Reels automáticos
+
+# 5 produtos/dia nos horários de pico (Brasília): 09h, 12h30, 15h,
+# 18h30 e 21h. Cada execução publica 1 REELS do próximo produto da
+# fila (produtos.json) na Página Achadinhos do Mercado Livre pela API
+# oficial do Meta. O pôster sai 15 min depois, no workflow post-poster.
+# Horários em UTC (BRT = UTC-3).
+on:
+  schedule:
+    - cron: "0 12 * * *"    # 09h00 BRT
+    - cron: "30 15 * * *"   # 12h30 BRT
+    - cron: "0 18 * * *"    # 15h00 BRT
+    - cron: "30 21 * * *"   # 18h30 BRT
+    - cron: "0 0 * * *"     # 21h00 BRT
+  workflow_dispatch:
+    inputs:
+      product:
+        description: "ID do produto na fila (opcional; vazio = próximo da fila)"
+        required: false
+        default: ""
+
+# Uma execução por vez (a fila espera, não cancela): evita 2 posts
+# do mesmo produto ao mesmo tempo.
+concurrency:
+  group: achadinhos-reels
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  post-reel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TZ: America/Sao_Paulo
+      FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+      FB_PAGE_ACCESS_TOKEN: ${{ secrets.FB_PAGE_ACCESS_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache do modelo Kokoro (narração fallback)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/kokoro
+          key: kokoro-v1.0
+
+      - name: Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: ffmpeg e fontes
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          ffmpeg -version | head -1
+          fc-list | grep -i dejavu | head -3
+
+      - name: Dependências Python
+        run: pip install -r requirements.txt
+
+      - name: Montar e postar o Reels
+        run: |
+          if [ -n "${{ inputs.product }}" ]; then
+            python3 scripts/run.py --mode reel --product "${{ inputs.product }}"
+          else
+            python3 scripts/run.py --mode reel
+          fi
+
+      - name: Registrar o que foi postado
+        run: |
+          git config user.name "achadinhos-bot"
+          git config user.email "achadinhos-bot@users.noreply.github.com"
+          git pull --rebase || true
+          git add produtos.json posted.json
+          git diff --cached --quiet || git commit -m "chore: registra Reels postado $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git push

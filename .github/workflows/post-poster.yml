@@ -1,0 +1,64 @@
+name: Achadinhos — Pôster automático
+
+# 15 min depois de cada Reels (09h15, 12h45, 15h15, 18h45, 21h15
+# BRT): publica o PÔSTER do produto cujo Reels acabou de sair, na
+# Página Achadinhos do Mercado Livre, pela API oficial do Meta.
+# Horários em UTC (BRT = UTC-3).
+on:
+  schedule:
+    - cron: "15 12 * * *"   # 09h15 BRT
+    - cron: "45 15 * * *"   # 12h45 BRT
+    - cron: "15 18 * * *"   # 15h15 BRT
+    - cron: "45 21 * * *"   # 18h45 BRT
+    - cron: "15 0 * * *"    # 21h15 BRT
+  workflow_dispatch:
+
+concurrency:
+  group: achadinhos-poster
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  post-poster:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TZ: America/Sao_Paulo
+      FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+      FB_PAGE_ACCESS_TOKEN: ${{ secrets.FB_PAGE_ACCESS_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache do modelo Kokoro (narração fallback)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/kokoro
+          key: kokoro-v1.0
+
+      - name: Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: ffmpeg e fontes
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+
+      - name: Dependências Python
+        run: pip install -r requirements.txt
+
+      - name: Montar e postar o pôster
+        run: python3 scripts/run.py --mode poster
+
+      - name: Registrar o que foi postado
+        run: |
+          git config user.name "achadinhos-bot"
+          git config user.email "achadinhos-bot@users.noreply.github.com"
+          git pull --rebase || true
+          git add produtos.json posted.json
+          git diff --cached --quiet || git commit -m "chore: registra pôster postado $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git push
